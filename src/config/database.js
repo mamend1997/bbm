@@ -214,7 +214,7 @@ async function initializeDatabase({ seed = true } = {}) {
     if (!adminExists.rowCount) {
       const salt = crypto.randomBytes(16).toString('hex');
       await execute(`INSERT INTO "Users"
-        (username, nama, role, passwordHash, salt, passwordAwal, aktif, createdAt)
+        (username, nama, role, "passwordHash", salt, "passwordAwal", aktif, "createdAt")
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, [
         'admin', 'Administrator Utama', 'Admin / Pemilik',
         sha256Password(process.env.ADMIN_PASSWORD || 'admin123', salt), salt, '', 'true', '01/01/2026'
@@ -229,7 +229,7 @@ async function initializeDatabase({ seed = true } = {}) {
       if (exists.rowCount) continue;
       const salt = crypto.randomBytes(16).toString('hex');
       await execute(`INSERT INTO "Users"
-        (username, nama, role, passwordHash, salt, passwordAwal, aktif, createdAt)
+        (username, nama, role, "passwordHash", salt, "passwordAwal", aktif, "createdAt")
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, [
         user.username, user.nama, user.role, sha256Password(user.password, salt), salt,
         '', 'true', '01/01/2026'
