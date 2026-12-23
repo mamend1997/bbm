@@ -12,6 +12,10 @@ const printerDefault = { mode: 'browser', width: '58', android: 'rawbt' };
 const roleOwner = 'Admin / Pemilik';
 const asyncRoute = handler => (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next);
 
+router.get('/health', (req, res) => {
+  res.json({ ok: true, status: 'ok' });
+});
+
 function dateLabel() {
   return new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jakarta' }).format(new Date());
 }

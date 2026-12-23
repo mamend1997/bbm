@@ -680,6 +680,62 @@
       padding-bottom: 20px;
       margin-bottom: 20px;
     }
+    .server-wake-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 10000;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: rgba(15, 23, 42, 0.62);
+    }
+    .server-wake-overlay.is-visible {
+      display: flex;
+    }
+    .server-wake-card {
+      width: 100%;
+      max-width: 420px;
+      padding: 28px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--surface);
+      color: var(--ink);
+      text-align: center;
+      box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.3);
+    }
+    .server-wake-spinner {
+      width: 32px;
+      height: 32px;
+      margin: 0 auto 16px;
+      border: 3px solid var(--line);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+    .server-wake-card h2 {
+      margin-bottom: 8px;
+      font-size: 18px;
+    }
+    .server-wake-card p {
+      color: var(--ink-2);
+      font-size: 14px;
+      line-height: 1.5;
+    }
+    .server-wake-card button {
+      margin-top: 20px;
+      padding: 10px 18px;
+      border: 0;
+      border-radius: 8px;
+      background: var(--accent);
+      color: var(--on-accent);
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .server-wake-card button:disabled {
+      cursor: wait;
+      opacity: 0.65;
+    }
   </style>
   <script>
     /* ===== CodeStudio: printer kit — jangan diubah ===== */
@@ -825,6 +881,15 @@
   <!-- Toast Container -->
   <div id="toast-container"></div>
 
+  <div id="server-wake-overlay" class="server-wake-overlay" aria-hidden="true">
+    <section class="server-wake-card" role="alertdialog" aria-labelledby="server-wake-title" aria-describedby="server-wake-message">
+      <div id="server-wake-spinner" class="server-wake-spinner" aria-hidden="true"></div>
+      <h2 id="server-wake-title">Sedang membangunkan server...</h2>
+      <p id="server-wake-message">Server gratis mungkin membutuhkan waktu sekitar 30–60 detik untuk siap.</p>
+      <button id="server-wake-retry" type="button" onclick="retryServerWake()">Coba Lagi</button>
+    </section>
+  </div>
+
   <!-- AUTH SCREEN -->
   <div id="auth-screen" style="display: flex; align-items: center; justify-content: center; min-height: 100vh; padding: 24px; background: radial-gradient(circle at 50% 0%, #1E293B 0%, #0B0F19 75%);">
     <div style="width: 100%; max-width: 420px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 28px; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.3);">
@@ -907,6 +972,10 @@
     // Global State
     let currentUser = null;
     let authToken = null;
+    let serverHealthPromise = null;
+    let healthAbortController = null;
+    let pendingSessionStart = false;
+    const wakeOverlaySources = new Set();
     let appData = {
       Pertalite: [],
       Pertamax: [],
@@ -945,6 +1014,112 @@
       setTimeout(() => { if (el.parentElement) el.remove(); }, 4000);
     }
 
+    function showServerWakeOverlay(source) {
+      wakeOverlaySources.add(source);
+      const overlay = document.getElementById('server-wake-overlay');
+      overlay.classList.add('is-visible');
+      overlay.setAttribute('aria-hidden', 'false');
+    }
+
+    function hideServerWakeOverlay(source) {
+      wakeOverlaySources.delete(source);
+      if (wakeOverlaySources.size) return;
+      const overlay = document.getElementById('server-wake-overlay');
+      overlay.classList.remove('is-visible');
+      overlay.setAttribute('aria-hidden', 'true');
+    }
+
+    function setServerWakeStatus(title, message, loading) {
+      document.getElementById('server-wake-title').textContent = title;
+      document.getElementById('server-wake-message').textContent = message;
+      document.getElementById('server-wake-spinner').style.display = loading ? 'block' : 'none';
+    }
+
+    function checkServerHealth(manual = false) {
+      const source = 'health-check';
+      if (manual) {
+        showServerWakeOverlay(source);
+        setServerWakeStatus(
+          'Mencoba menghubungkan kembali...',
+          'Memeriksa kesiapan server. Mohon tunggu sebentar.',
+          true
+        );
+      }
+
+      if (serverHealthPromise) {
+        if (!manual || !healthAbortController) return serverHealthPromise;
+        const pendingProbe = serverHealthPromise;
+        healthAbortController.abort();
+        return pendingProbe.then(() => checkServerHealth());
+      }
+
+      serverHealthPromise = (async () => {
+        const controller = new AbortController();
+        healthAbortController = controller;
+        let overlayShown = wakeOverlaySources.has(source);
+        let lastError = 'Server belum merespons.';
+        const revealTimer = setTimeout(() => {
+          overlayShown = true;
+          showServerWakeOverlay(source);
+        }, 4000);
+
+        try {
+          for (let attempt = 0; attempt < 3; attempt++) {
+            try {
+              const response = await fetch('/api/health', {
+                method: 'GET',
+                headers: { Accept: 'application/json' },
+                cache: 'no-store',
+                signal: controller.signal
+              });
+              const result = await response.json();
+              if (response.ok && result.ok) {
+                hideServerWakeOverlay(source);
+                if (pendingSessionStart && currentUser) {
+                  pendingSessionStart = false;
+                  startApp();
+                }
+                return true;
+              }
+              lastError = result.error || `Server belum siap (HTTP ${response.status}).`;
+            } catch (error) {
+              if (controller.signal.aborted) return false;
+              lastError = 'Tidak dapat terhubung ke server.';
+            }
+
+            if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 1000));
+          }
+
+          if (overlayShown || wakeOverlaySources.has(source)) {
+            showServerWakeOverlay(source);
+            setServerWakeStatus(
+              'Server belum merespons',
+              'Server masih belum siap. Tunggu sebentar, lalu coba lagi.',
+              false
+            );
+          } else {
+            showToast(lastError, 'error');
+          }
+          return false;
+        } finally {
+          clearTimeout(revealTimer);
+          if (healthAbortController === controller) healthAbortController = null;
+          serverHealthPromise = null;
+        }
+      })();
+      return serverHealthPromise;
+    }
+
+    async function retryServerWake() {
+      const button = document.getElementById('server-wake-retry');
+      button.disabled = true;
+      try {
+        await checkServerHealth(true);
+      } finally {
+        button.disabled = false;
+      }
+    }
+
     async function apiRequest(endpoint, options = {}) {
       const headers = new Headers(options.headers || {});
       const token = localStorage.getItem('bbm_token') || authToken;
@@ -958,10 +1133,20 @@
       }
 
       let response;
+      const wakeSource = {};
+      let requestWasSlow = false;
+      const wakeTimer = setTimeout(() => {
+        requestWasSlow = true;
+        showServerWakeOverlay(wakeSource);
+        checkServerHealth();
+      }, 4000);
       try {
         response = await fetch(endpoint, { ...options, headers });
       } catch (error) {
         return { ok: false, error: 'Server tidak dapat dihubungi. Periksa koneksi aplikasi.', networkError: true };
+      } finally {
+        clearTimeout(wakeTimer);
+        if (requestWasSlow) hideServerWakeOverlay(wakeSource);
       }
 
       let result;
@@ -1097,18 +1282,29 @@
         if (savedToken && savedUser) {
           authToken = savedToken;
           currentUser = JSON.parse(savedUser);
-          startApp();
+          pendingSessionStart = true;
         }
       } catch(e) {}
+      checkServerHealth();
     });
 
-    function handleLogin(e) {
+    async function handleLogin(e) {
       e.preventDefault();
       const u = document.getElementById('login-username').value.trim();
       const p = document.getElementById('login-password').value;
       const btn = document.getElementById('login-btn');
       btn.innerHTML = '<div class="spinner"></div> Memeriksa akun...';
       btn.disabled = true;
+
+      const serverReady = await checkServerHealth();
+      if (!serverReady) {
+        btn.innerHTML = 'Masuk ke sistem';
+        btn.disabled = false;
+        if (!wakeOverlaySources.size) {
+          showToast('Server belum siap. Tunggu sebentar lalu coba masuk kembali.', 'error');
+        }
+        return;
+      }
 
       apiCall()
         .withSuccessHandler(res => {
