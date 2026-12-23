@@ -8,3 +8,4 @@ code.gs.txt
 *.sqlite-shm
 *.sqlite-wal
 npm-debug.log*
+.neon
