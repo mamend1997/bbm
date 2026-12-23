@@ -1,0 +1,25 @@
+{
+  "name": "sistem-manajemen-jual-beli-bbm",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Aplikasi manajemen jual beli BBM dengan Neon PostgreSQL",
+  "main": "server.js",
+  "engines": {
+    "node": "22.x"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "migrate:sqlite": "node scripts/migrate-sqlite-to-neon.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "jsonwebtoken": "^9.0.2",
+    "pg": "^8.16.3"
+  },
+  "devDependencies": {
+    "better-sqlite3": "^13.2.0"
+  }
+}
